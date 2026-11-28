@@ -1,5 +1,5 @@
 // ============================================================
-// native-lib.cpp - BOHA XVIP / ModMenuPro v7 (Integrated RE)
+// native-lib.cpp - BOHA XVIP / ModMenuPro v8.0 (Ultimate Bypass)
 // ============================================================
 #include <jni.h>
 #include <thread>
@@ -503,18 +503,36 @@ static IntegrityOnUpdate_t orig_OnUpdate = nullptr;
 static IntegritySign_t orig_Sign = nullptr;
 
 static bool hook_IntegrityIsEnabled(void* self, const MethodInfo* m) {
-    LOGI("[IntegrityProbe] CheckIntegrityServerProofSystem.IsEnabled -> FALSE");
+    LOGI("[IntegrityProbe] IsEnabled -> FORCED FALSE");
     return false; 
 }
 
 static void hook_IntegrityOnUpdate(void* self, float deltaTime, const MethodInfo* m) {
-    LOGI("[IntegrityProbe] CheckIntegrityServerProofSystem.OnUpdate -> SKIPPED");
-    return; // نمنع النظام من العمل
+    LOGI("[IntegrityProbe] OnUpdate -> SKIPPED");
+    return; 
 }
 
 static void* hook_IntegritySign(void* self, void* data, const MethodInfo* m) {
-    LOGI("[IntegrityProbe] CheckIntegrityDeviceKeyService.Sign -> BYPASSED");
-    return nullptr; // نرجع null لكي تفشل الحماية
+    LOGI("[IntegrityProbe] Sign -> BYPASSED");
+    return nullptr; 
+}
+
+// ============================================================
+// 11. TELEMETRY BLOCKER (Hide Mod Library)
+// ============================================================
+using TelemetryEnabled_t = bool (*)(void*, const MethodInfo*);
+
+static TelemetryEnabled_t orig_TelemetryInstallEnabled = nullptr;
+static TelemetryEnabled_t orig_TelemetryLaunchEnabled = nullptr;
+
+static bool hook_TelemetryInstallEnabled(void* self, const MethodInfo* m) {
+    LOGI("[TelemetryBlock] InstallInfoSystem -> SKIPPED");
+    return false; 
+}
+
+static bool hook_TelemetryLaunchEnabled(void* self, const MethodInfo* m) {
+    LOGI("[TelemetryBlock] LaunchInfoSystem -> SKIPPED");
+    return false; 
 }
 
 // ============================================================
@@ -553,7 +571,11 @@ static bool safeHook(Il2CppClass* klass, const char* methodName, int args,
         return false;
     }
     const uint32_t* insns = reinterpret_cast<const uint32_t*>(ptr);
-    if (insns[0] == 0xd65f03c0u || insns[1] == 0xd65f03c0u || insns[2] == 0xd65f03c0u) {
+    // Allow hooking small stubs for Integrity/Telemetry/IsEnabled specifically
+    bool allowStub = (strstr(label, "IsEnabled") != nullptr) || 
+                     (strstr(label, "Telemetry") != nullptr) || 
+                     (strstr(label, "Integrity") != nullptr);
+    if (!allowStub && (insns[0] == 0xd65f03c0u || insns[1] == 0xd65f03c0u || insns[2] == 0xd65f03c0u)) {
         LOGI("[hook] %s: '%s' stub <=12B, skipped safely", label, methodName);
         return false;
     }
@@ -803,6 +825,14 @@ static void installAllHooks(Il2CppDomain* domain, uintptr_t libBase, uintptr_t l
     }
     if (auto* k = findClassSafe(domain, "CheckIntegrityDeviceKeyService")) {
         safeHook(k, "Sign", 1, (void*)hook_IntegritySign, (void**)&orig_Sign, libBase, libEnd, "Integrity.Sign");
+    }
+
+    // --- 11. TELEMETRY BLOCKER (REAL CLASSES FROM DUMP.CS) ---
+    if (auto* k = findClassSafe(domain, "TelemetryInstallInfoSystem")) {
+        safeHook(k, "IsEnabled", 0, (void*)hook_TelemetryInstallEnabled, (void**)&orig_TelemetryInstallEnabled, libBase, libEnd, "Telemetry.Install.IsEnabled");
+    }
+    if (auto* k = findClassSafe(domain, "TelemetryLaunchInfoSystem")) {
+        safeHook(k, "IsEnabled", 0, (void*)hook_TelemetryLaunchEnabled, (void**)&orig_TelemetryLaunchEnabled, libBase, libEnd, "Telemetry.Launch.IsEnabled");
     }
 }
 
