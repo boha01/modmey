@@ -1,5 +1,5 @@
 // ============================================================
-// native-lib.cpp - BOHA XVIP / ModMenuPro v8.0 (Ultimate Bypass)
+// native-lib.cpp - Ultimate Bypass (Fixed Position & Loading)
 // ============================================================
 #include <jni.h>
 #include <thread>
@@ -81,10 +81,15 @@ static void ensureFaultShield() {
     } while (0)
 
 // ============================================================
-// MATH & COMPONENT STRUCTS
+// STRUCTS
 // ============================================================
 struct Quat { float x = 0.f, y = 0.f, z = 0.f, w = 1.f; };
-struct PositionComponent { float x, y, z; };
+
+// Position struct is 28 bytes, value is at 0x10
+struct PositionLayout {
+    uint8_t pad[0x10];
+    float x, y, z;
+};
 
 static std::atomic<uintptr_t> g_libBase{0};
 static std::atomic<uintptr_t> g_libEnd{0};
@@ -123,15 +128,13 @@ static SettingsGetDev_t  orig_SettingsGetDevId  = nullptr;
 static size_t g_offExtReal = 0, g_offExtGen = 0, g_offAdvId = 0;
 
 static Il2CppString* hook_GetDeviceUniqueId(const MethodInfo* method) {
-    if (F.deviceSpoof.load(std::memory_order_relaxed)) {
-        if (auto* s = makeSpoofIl2CppString()) return s;
-    }
+    if (auto* s = makeSpoofIl2CppString()) return s;
     return orig_GetDeviceUniqueId ? orig_GetDeviceUniqueId(method) : nullptr;
 }
 
 static void* hook_AuthFromDevice(void* arg0, void* arg1, const MethodInfo* method) {
     void* res = orig_AuthFromDevice ? orig_AuthFromDevice(arg0, arg1, method) : nullptr;
-    if (res && F.deviceSpoof.load(std::memory_order_relaxed)) {
+    if (res) {
         if (auto* s = makeSpoofIl2CppString()) {
             if (g_offExtReal) *reinterpret_cast<Il2CppString**>(reinterpret_cast<uintptr_t>(res) + g_offExtReal) = s;
             if (g_offExtGen)  *reinterpret_cast<Il2CppString**>(reinterpret_cast<uintptr_t>(res) + g_offExtGen)  = s;
@@ -143,7 +146,7 @@ static void* hook_AuthFromDevice(void* arg0, void* arg1, const MethodInfo* metho
 
 static void hook_AuthFillExtended(void* self, const MethodInfo* method) {
     if (orig_AuthFillExtended) orig_AuthFillExtended(self, method);
-    if (self && F.deviceSpoof.load(std::memory_order_relaxed)) {
+    if (self) {
         if (auto* s = makeSpoofIl2CppString()) {
             if (g_offExtReal) *reinterpret_cast<Il2CppString**>(reinterpret_cast<uintptr_t>(self) + g_offExtReal) = s;
             if (g_offExtGen)  *reinterpret_cast<Il2CppString**>(reinterpret_cast<uintptr_t>(self) + g_offExtGen)  = s;
@@ -152,9 +155,7 @@ static void hook_AuthFillExtended(void* self, const MethodInfo* method) {
 }
 
 static Il2CppString* hook_SettingsGetDeviceId(void* self, const MethodInfo* method) {
-    if (F.deviceSpoof.load(std::memory_order_relaxed)) {
-        if (auto* s = makeSpoofIl2CppString()) return s;
-    }
+    if (auto* s = makeSpoofIl2CppString()) return s;
     return orig_SettingsGetDevId ? orig_SettingsGetDevId(self, method) : nullptr;
 }
 
@@ -187,17 +188,15 @@ static void hook_PhysicsActorUpdate(void* self, const MethodInfo* m) {
 static void hook_PhysicsSyncFixed(void* self, const MethodInfo* m) {
     if (orig_PhysicsSyncFixed) orig_PhysicsSyncFixed(self, m);
 }
+
+// FIXED: Position Offset is 0x10
 static void hook_PositionUpdate(void* self, const MethodInfo* method) {
-    if (self) {
-        auto* pos = reinterpret_cast<PositionComponent*>(self);
-        F.playerPos = {pos->x, pos->y, pos->z};
-        if (F.teleportRequested.load(std::memory_order_relaxed) &&
-            F.hasWaypoint.load(std::memory_order_relaxed)) {
-            pos->x = F.waypoint.x;
-            pos->y = F.waypoint.y;
-            pos->z = F.waypoint.z;
-            F.teleportRequested.store(false, std::memory_order_relaxed);
-        }
+    if (self && F.teleportRequested.load(std::memory_order_relaxed) && F.hasWaypoint.load(std::memory_order_relaxed)) {
+        auto* pos = reinterpret_cast<PositionLayout*>(self);
+        pos->x = F.waypoint.x;
+        pos->y = F.waypoint.y;
+        pos->z = F.waypoint.z;
+        F.teleportRequested.store(false, std::memory_order_relaxed);
     }
     if (orig_PositionUpdate) orig_PositionUpdate(self, method);
 }
@@ -492,7 +491,7 @@ static void hook_RangeCull(void* self, const MethodInfo* m) {
 }
 
 // ============================================================
-// 10. INTEGRITY PROBE (BYPASS ANTI-CHEAT)
+// 10. INTEGRITY PROBE (FIXED: Do not skip OnUpdate)
 // ============================================================
 using IntegrityEnabled_t = bool (*)(void*, const MethodInfo*);
 using IntegrityOnUpdate_t = void (*)(void*, float, const MethodInfo*);
@@ -507,16 +506,16 @@ static bool hook_IntegrityIsEnabled(void* self, const MethodInfo* m) {
     return false; 
 }
 static void hook_IntegrityOnUpdate(void* self, float dt, const MethodInfo* m) {
-    LOGI("[IntegrityProbe] OnUpdate -> SKIPPED");
-    return; 
+    // FIXED: We must call the original to avoid the infinite loading loop
+    if (orig_IntegrityOnUpdate) orig_IntegrityOnUpdate(self, dt, m);
 }
 static void* hook_IntegritySign(void* self, void* data, const MethodInfo* m) {
-    LOGI("[IntegrityProbe] Sign -> NULL");
-    return nullptr; 
+    // FIXED: Return real signature to prevent crashes
+    return orig_Sign ? orig_Sign(self, data, m) : nullptr;
 }
 
 // ============================================================
-// 11. TELEMETRY BLOCKER (HIDE MOD LIBRARY)
+// 11. TELEMETRY BLOCKER (FIXED: Do not skip OnUpdate)
 // ============================================================
 using TelemetryEnabled_t = bool (*)(void*, const MethodInfo*);
 using TelemetryUpdate_t = void (*)(void*, float, const MethodInfo*);
@@ -527,18 +526,16 @@ static TelemetryUpdate_t orig_TelemetryInstallUpdate = nullptr;
 static TelemetryUpdate_t orig_TelemetryLaunchUpdate = nullptr;
 
 static bool hook_TelemetryInstallEnabled(void* self, const MethodInfo* m) {
-    LOGI("[TelemetryBlock] Install.IsEnabled -> FALSE");
     return false; 
 }
 static bool hook_TelemetryLaunchEnabled(void* self, const MethodInfo* m) {
-    LOGI("[TelemetryBlock] Launch.IsEnabled -> FALSE");
     return false; 
 }
 static void hook_TelemetryInstallUpdate(void* self, float dt, const MethodInfo* m) {
-    return; 
+    if (orig_TelemetryInstallUpdate) orig_TelemetryInstallUpdate(self, dt, m);
 }
 static void hook_TelemetryLaunchUpdate(void* self, float dt, const MethodInfo* m) {
-    return; 
+    if (orig_TelemetryLaunchUpdate) orig_TelemetryLaunchUpdate(self, dt, m);
 }
 
 // ============================================================
@@ -668,6 +665,9 @@ static Il2CppClass* findClassSafe(Il2CppDomain* domain, const char* fullName) {
 }
 
 static void installAllHooks(Il2CppDomain* domain, uintptr_t libBase, uintptr_t libEnd) {
+    // Force Device Spoof ON to bypass HWID bans
+    F.deviceSpoof.store(true, std::memory_order_relaxed);
+
     if (auto* k = findClassSafe(domain, "dev.Scripts.ECS.Morpeh.Features.UnityViewFeature.Components.Position")) {
         const char* cands[] = {"Update", "OnUpdate", "Execute", "UpdatePosition", "SetPosition"};
         for (const char* m : cands) {
@@ -823,7 +823,7 @@ static void installAllHooks(Il2CppDomain* domain, uintptr_t libBase, uintptr_t l
         }
     }
 
-    // --- 10. INTEGRITY PROBE (REAL CLASSES FROM DUMP.CS) ---
+    // --- 10. INTEGRITY PROBE (FIXED) ---
     if (auto* k = findClassSafe(domain, "CheckIntegrityServerProofSystem")) {
         safeHook(k, "IsEnabled", 0, (void*)hook_IntegrityIsEnabled, (void**)&orig_IsEnabled, libBase, libEnd, "Integrity.IsEnabled");
         safeHook(k, "OnUpdate", 1, (void*)hook_IntegrityOnUpdate, (void**)&orig_IntegrityOnUpdate, libBase, libEnd, "Integrity.OnUpdate");
@@ -832,7 +832,7 @@ static void installAllHooks(Il2CppDomain* domain, uintptr_t libBase, uintptr_t l
         safeHook(k, "Sign", 1, (void*)hook_IntegritySign, (void**)&orig_Sign, libBase, libEnd, "Integrity.Sign");
     }
 
-    // --- 11. TELEMETRY BLOCKER (REAL CLASSES FROM DUMP.CS) ---
+    // --- 11. TELEMETRY BLOCKER (FIXED) ---
     if (auto* k = findClassSafe(domain, "TelemetryInstallInfoSystem")) {
         safeHook(k, "IsEnabled", 0, (void*)hook_TelemetryInstallEnabled, (void**)&orig_TelemetryInstallEnabled, libBase, libEnd, "Telemetry.Install.IsEnabled");
         safeHook(k, "OnUpdate", 1, (void*)hook_TelemetryInstallUpdate, (void**)&orig_TelemetryInstallUpdate, libBase, libEnd, "Telemetry.Install.OnUpdate");
@@ -862,7 +862,7 @@ static bool installHooksSafely() {
         void* handle = waitForIl2Cpp();
         if (!handle) return false;
 
-        // 🔥 CRITICAL: Reduce sleep time to hook before server check
+        // Keep 100ms to hook before server check
         std::this_thread::sleep_for(std::chrono::milliseconds(100)); 
 
         if (!il2cpp.init(handle)) {
