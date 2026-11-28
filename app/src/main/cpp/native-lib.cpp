@@ -492,36 +492,29 @@ static void hook_RangeCull(void* self, const MethodInfo* m) {
 }
 
 // ============================================================
-// 10. INTEGRITY PROBE (EXACT HOOKS FROM REVERSE ENGINEERING)
+// 10. INTEGRITY PROBE (REAL CLASSES FROM DUMP.CS)
 // ============================================================
 using IntegrityEnabled_t = bool (*)(void*, const MethodInfo*);
+using IntegrityOnUpdate_t = void (*)(void*, float, const MethodInfo*);
 using IntegritySign_t = void* (*)(void*, void*, const MethodInfo*);
-using IntegrityWrite_t = void (*)(void*, void*, const MethodInfo*);
-using IntegrityRead_t = void (*)(void*, void*, const MethodInfo*);
 
 static IntegrityEnabled_t orig_IsEnabled = nullptr;
+static IntegrityOnUpdate_t orig_OnUpdate = nullptr;
 static IntegritySign_t orig_Sign = nullptr;
-static IntegrityWrite_t orig_ProofWrite = nullptr;
-static IntegrityRead_t orig_ChallengeRead = nullptr;
 
 static bool hook_IntegrityIsEnabled(void* self, const MethodInfo* m) {
     LOGI("[IntegrityProbe] CheckIntegrityServerProofSystem.IsEnabled -> FALSE");
     return false; 
 }
 
+static void hook_IntegrityOnUpdate(void* self, float deltaTime, const MethodInfo* m) {
+    LOGI("[IntegrityProbe] CheckIntegrityServerProofSystem.OnUpdate -> SKIPPED");
+    return; // نمنع النظام من العمل
+}
+
 static void* hook_IntegritySign(void* self, void* data, const MethodInfo* m) {
-    LOGI("[IntegrityProbe] CheckIntegrityDeviceKeyService.Sign called");
-    return orig_Sign ? orig_Sign(self, data, m) : nullptr;
-}
-
-static void hook_IntegrityProofWrite(void* self, void* writer, const MethodInfo* m) {
-    LOGI("[IntegrityProbe] CheckIntegrityProofDatagram.Write called");
-    if (orig_ProofWrite) orig_ProofWrite(self, writer, m);
-}
-
-static void hook_IntegrityChallengeRead(void* self, void* reader, const MethodInfo* m) {
-    LOGI("[IntegrityProbe] CheckIntegrityChallengeDatagram.Read called");
-    if (orig_ChallengeRead) orig_ChallengeRead(self, reader, m);
+    LOGI("[IntegrityProbe] CheckIntegrityDeviceKeyService.Sign -> BYPASSED");
+    return nullptr; // نرجع null لكي تفشل الحماية
 }
 
 // ============================================================
@@ -803,18 +796,13 @@ static void installAllHooks(Il2CppDomain* domain, uintptr_t libBase, uintptr_t l
         }
     }
 
-    // --- 10. INTEGRITY PROBE (EXACT HOOKS FROM RE) ---
-    if (auto* k = findClassSafe(domain, "dev.Scripts.ECS.Morpeh.Features.IntegrityFeature.Systems.CheckIntegrityServerProofSystem")) {
+    // --- 10. INTEGRITY PROBE (REAL CLASSES FROM DUMP.CS) ---
+    if (auto* k = findClassSafe(domain, "CheckIntegrityServerProofSystem")) {
         safeHook(k, "IsEnabled", 0, (void*)hook_IntegrityIsEnabled, (void**)&orig_IsEnabled, libBase, libEnd, "Integrity.IsEnabled");
+        safeHook(k, "OnUpdate", 1, (void*)hook_IntegrityOnUpdate, (void**)&orig_OnUpdate, libBase, libEnd, "Integrity.OnUpdate");
     }
-    if (auto* k = findClassSafe(domain, "dev.Scripts.ECS.Morpeh.Features.IntegrityFeature.Systems.CheckIntegrityDeviceKeyService")) {
+    if (auto* k = findClassSafe(domain, "CheckIntegrityDeviceKeyService")) {
         safeHook(k, "Sign", 1, (void*)hook_IntegritySign, (void**)&orig_Sign, libBase, libEnd, "Integrity.Sign");
-    }
-    if (auto* k = findClassSafe(domain, "dev.Scripts.ECS.Morpeh.Features.IntegrityFeature.Datagrams.CheckIntegrityProofDatagram")) {
-        safeHook(k, "Write", 1, (void*)hook_IntegrityProofWrite, (void**)&orig_ProofWrite, libBase, libEnd, "Integrity.ProofWrite");
-    }
-    if (auto* k = findClassSafe(domain, "dev.Scripts.ECS.Morpeh.Features.IntegrityFeature.Datagrams.CheckIntegrityChallengeDatagram")) {
-        safeHook(k, "Read", 1, (void*)hook_IntegrityChallengeRead, (void**)&orig_ChallengeRead, libBase, libEnd, "Integrity.ChallengeRead");
     }
 }
 
