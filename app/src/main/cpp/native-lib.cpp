@@ -492,47 +492,53 @@ static void hook_RangeCull(void* self, const MethodInfo* m) {
 }
 
 // ============================================================
-// 10. INTEGRITY PROBE (REAL CLASSES FROM DUMP.CS)
+// 10. INTEGRITY PROBE (BYPASS ANTI-CHEAT)
 // ============================================================
 using IntegrityEnabled_t = bool (*)(void*, const MethodInfo*);
 using IntegrityOnUpdate_t = void (*)(void*, float, const MethodInfo*);
 using IntegritySign_t = void* (*)(void*, void*, const MethodInfo*);
 
 static IntegrityEnabled_t orig_IsEnabled = nullptr;
-static IntegrityOnUpdate_t orig_OnUpdate = nullptr;
+static IntegrityOnUpdate_t orig_IntegrityOnUpdate = nullptr;
 static IntegritySign_t orig_Sign = nullptr;
 
 static bool hook_IntegrityIsEnabled(void* self, const MethodInfo* m) {
     LOGI("[IntegrityProbe] IsEnabled -> FORCED FALSE");
     return false; 
 }
-
-static void hook_IntegrityOnUpdate(void* self, float deltaTime, const MethodInfo* m) {
+static void hook_IntegrityOnUpdate(void* self, float dt, const MethodInfo* m) {
     LOGI("[IntegrityProbe] OnUpdate -> SKIPPED");
     return; 
 }
-
 static void* hook_IntegritySign(void* self, void* data, const MethodInfo* m) {
-    LOGI("[IntegrityProbe] Sign -> BYPASSED");
+    LOGI("[IntegrityProbe] Sign -> NULL");
     return nullptr; 
 }
 
 // ============================================================
-// 11. TELEMETRY BLOCKER (Hide Mod Library)
+// 11. TELEMETRY BLOCKER (HIDE MOD LIBRARY)
 // ============================================================
 using TelemetryEnabled_t = bool (*)(void*, const MethodInfo*);
+using TelemetryUpdate_t = void (*)(void*, float, const MethodInfo*);
 
 static TelemetryEnabled_t orig_TelemetryInstallEnabled = nullptr;
 static TelemetryEnabled_t orig_TelemetryLaunchEnabled = nullptr;
+static TelemetryUpdate_t orig_TelemetryInstallUpdate = nullptr;
+static TelemetryUpdate_t orig_TelemetryLaunchUpdate = nullptr;
 
 static bool hook_TelemetryInstallEnabled(void* self, const MethodInfo* m) {
-    LOGI("[TelemetryBlock] InstallInfoSystem -> SKIPPED");
+    LOGI("[TelemetryBlock] Install.IsEnabled -> FALSE");
     return false; 
 }
-
 static bool hook_TelemetryLaunchEnabled(void* self, const MethodInfo* m) {
-    LOGI("[TelemetryBlock] LaunchInfoSystem -> SKIPPED");
+    LOGI("[TelemetryBlock] Launch.IsEnabled -> FALSE");
     return false; 
+}
+static void hook_TelemetryInstallUpdate(void* self, float dt, const MethodInfo* m) {
+    return; 
+}
+static void hook_TelemetryLaunchUpdate(void* self, float dt, const MethodInfo* m) {
+    return; 
 }
 
 // ============================================================
@@ -571,7 +577,6 @@ static bool safeHook(Il2CppClass* klass, const char* methodName, int args,
         return false;
     }
     const uint32_t* insns = reinterpret_cast<const uint32_t*>(ptr);
-    // Allow hooking small stubs for Integrity/Telemetry/IsEnabled specifically
     bool allowStub = (strstr(label, "IsEnabled") != nullptr) || 
                      (strstr(label, "Telemetry") != nullptr) || 
                      (strstr(label, "Integrity") != nullptr);
@@ -821,7 +826,7 @@ static void installAllHooks(Il2CppDomain* domain, uintptr_t libBase, uintptr_t l
     // --- 10. INTEGRITY PROBE (REAL CLASSES FROM DUMP.CS) ---
     if (auto* k = findClassSafe(domain, "CheckIntegrityServerProofSystem")) {
         safeHook(k, "IsEnabled", 0, (void*)hook_IntegrityIsEnabled, (void**)&orig_IsEnabled, libBase, libEnd, "Integrity.IsEnabled");
-        safeHook(k, "OnUpdate", 1, (void*)hook_IntegrityOnUpdate, (void**)&orig_OnUpdate, libBase, libEnd, "Integrity.OnUpdate");
+        safeHook(k, "OnUpdate", 1, (void*)hook_IntegrityOnUpdate, (void**)&orig_IntegrityOnUpdate, libBase, libEnd, "Integrity.OnUpdate");
     }
     if (auto* k = findClassSafe(domain, "CheckIntegrityDeviceKeyService")) {
         safeHook(k, "Sign", 1, (void*)hook_IntegritySign, (void**)&orig_Sign, libBase, libEnd, "Integrity.Sign");
@@ -830,9 +835,11 @@ static void installAllHooks(Il2CppDomain* domain, uintptr_t libBase, uintptr_t l
     // --- 11. TELEMETRY BLOCKER (REAL CLASSES FROM DUMP.CS) ---
     if (auto* k = findClassSafe(domain, "TelemetryInstallInfoSystem")) {
         safeHook(k, "IsEnabled", 0, (void*)hook_TelemetryInstallEnabled, (void**)&orig_TelemetryInstallEnabled, libBase, libEnd, "Telemetry.Install.IsEnabled");
+        safeHook(k, "OnUpdate", 1, (void*)hook_TelemetryInstallUpdate, (void**)&orig_TelemetryInstallUpdate, libBase, libEnd, "Telemetry.Install.OnUpdate");
     }
     if (auto* k = findClassSafe(domain, "TelemetryLaunchInfoSystem")) {
         safeHook(k, "IsEnabled", 0, (void*)hook_TelemetryLaunchEnabled, (void**)&orig_TelemetryLaunchEnabled, libBase, libEnd, "Telemetry.Launch.IsEnabled");
+        safeHook(k, "OnUpdate", 1, (void*)hook_TelemetryLaunchUpdate, (void**)&orig_TelemetryLaunchUpdate, libBase, libEnd, "Telemetry.Launch.OnUpdate");
     }
 }
 
@@ -855,7 +862,8 @@ static bool installHooksSafely() {
         void* handle = waitForIl2Cpp();
         if (!handle) return false;
 
-        std::this_thread::sleep_for(std::chrono::seconds(3));
+        // 🔥 CRITICAL: Reduce sleep time to hook before server check
+        std::this_thread::sleep_for(std::chrono::milliseconds(100)); 
 
         if (!il2cpp.init(handle)) {
             LOGE("[init] il2cpp.init FAILED");
@@ -873,10 +881,10 @@ static bool installHooksSafely() {
 
         for (int i = 0; i < 20; i++) {
             if (findClassSafe(domain, "Lightbug.CharacterControllerPro.Core.PhysicsActor") ||
-                findClassSafe(domain, "dev.Scripts.ECS.Morpeh.Features.UnityViewFeature.Components.Position")) {
+                findClassSafe(domain, "CheckIntegrityServerProofSystem")) {
                 break;
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
 
         uintptr_t base = g_libBase.load(std::memory_order_relaxed);
