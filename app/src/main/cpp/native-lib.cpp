@@ -1,5 +1,5 @@
 // ============================================================
-// native-lib.cpp - Ultimate Bypass (Fixed Crashes)
+// native-lib.cpp - BOHA XVIP / Ultimate Bypass (Fixed Build & Crashes)
 // ============================================================
 #include <jni.h>
 #include <thread>
@@ -81,7 +81,7 @@ static void ensureFaultShield() {
     } while (0)
 
 // ============================================================
-// STRUCTS
+// STRUCTS & GLOBALS
 // ============================================================
 struct Quat { float x = 0.f, y = 0.f, z = 0.f, w = 1.f; };
 struct PositionLayout {
@@ -111,7 +111,7 @@ static Il2CppString* makeSpoofIl2CppString() {
 }
 
 // ============================================================
-// 1. SR-SPOOF HOOKS
+// HOOK FUNCTIONS
 // ============================================================
 using StaticStrGetter_t = Il2CppString* (*)(const MethodInfo*);
 using SettingsGetDev_t  = Il2CppString* (*)(void*, const MethodInfo*);
@@ -129,9 +129,6 @@ static Il2CppString* hook_SettingsGetDeviceId(void* self, const MethodInfo* meth
     return orig_SettingsGetDevId ? orig_SettingsGetDevId(self, method) : nullptr;
 }
 
-// ============================================================
-// 2. WEAPON / SILENT AIM / WALLPEN HOOKS
-// ============================================================
 using WeaponOnUpdate_t    = void (*)(void*, const MethodInfo*);
 using RayCast7_t          = void* (*)(void*, Vec3, Vec3, float, int32_t, int32_t, void*, const MethodInfo*);
 using RayCast8_t          = void* (*)(void*, Vec3, Vec3, float, int32_t, int32_t, void*, bool, const MethodInfo*);
@@ -173,9 +170,6 @@ static bool hook_WallPenParams(void* self, void* mat, float* outLoss, float* out
     return orig_WallPenParams ? orig_WallPenParams(self, mat, outLoss, outDist, m) : false;
 }
 
-// ============================================================
-// 3. CAMERA / FOV / FREECAM / SPECTATE HOOKS
-// ============================================================
 using CameraSetFov_t   = void (*)(void*, float, const MethodInfo*);
 using CameraGetFov_t   = float (*)(void*, const MethodInfo*);
 using UnivCamRot_t     = void (*)(void*, float, float, const MethodInfo*);
@@ -217,9 +211,6 @@ static void hook_SwitchListener(void* self, void* target, const MethodInfo* m) {
     if (orig_SwitchListener) orig_SwitchListener(self, target, m);
 }
 
-// ============================================================
-// 4. SKYWALK / GODMODE / FALL DAMAGE / HEAD ENLARGE HOOKS
-// ============================================================
 using BoolGetter_t     = bool (*)(void*, const MethodInfo*);
 using CanEnterState_t  = bool (*)(void*, void*, const MethodInfo*);
 using FallDamageFn_t   = float (*)(void*, float, const MethodInfo*);
@@ -288,9 +279,6 @@ static bool hook_PedStateCanEnter(void* self, void* prev, const MethodInfo* m) {
     return orig_PedStateCanEnter ? orig_PedStateCanEnter(self, prev, m) : false;
 }
 
-// ============================================================
-// 5. HEALTH / FALL DAMAGE / HUD SLIDER HOOKS
-// ============================================================
 using SliderSetVal_t   = void (*)(void*, float, const MethodInfo*);
 using ApplyFallDmg_t   = void (*)(void*, float, const MethodInfo*);
 using TakeDamage_t     = void (*)(void*, float, const MethodInfo*);
@@ -327,22 +315,13 @@ static void hook_TakeDamage(void* self, float amount, const MethodInfo* m) {
     if (orig_TakeDamage) orig_TakeDamage(self, amount, m);
 }
 
-// ============================================================
-// 6. INTEGRITY PROBE (FIXED: Safe hooks only)
-// ============================================================
 using IntegrityOnUpdate_t = void (*)(void*, float, const MethodInfo*);
-
 static IntegrityOnUpdate_t orig_IntegrityOnUpdate = nullptr;
-
 static void hook_IntegrityOnUpdate(void* self, float dt, const MethodInfo* m) {
     if (orig_IntegrityOnUpdate) orig_IntegrityOnUpdate(self, dt, m);
 }
 
-// ============================================================
-// 7. TELEMETRY BLOCKER (FIXED: Safe hooks only)
-// ============================================================
 using TelemetryUpdate_t = void (*)(void*, float, const MethodInfo*);
-
 static TelemetryUpdate_t orig_TelemetryInstallUpdate = nullptr;
 static TelemetryUpdate_t orig_TelemetryLaunchUpdate = nullptr;
 
@@ -354,7 +333,7 @@ static void hook_TelemetryLaunchUpdate(void* self, float dt, const MethodInfo* m
 }
 
 // ============================================================
-// SAFE HOOKING ENGINE
+// HELPER FUNCTIONS (CRITICAL FOR BUILD)
 // ============================================================
 static bool safeHook(Il2CppClass* klass, const char* methodName, int args,
                      void* replaceFn, void** outOrig,
@@ -388,7 +367,6 @@ static bool safeHook(Il2CppClass* klass, const char* methodName, int args,
         LOGE("[hook] %s: unaligned ARM64 addr %p", label, ptr);
         return false;
     }
-    // We removed the allowStub bypass to prevent Dobby from corrupting adjacent instructions!
     const uint32_t* insns = reinterpret_cast<const uint32_t*>(ptr);
     if (insns[0] == 0xd65f03c0u || insns[1] == 0xd65f03c0u || insns[2] == 0xd65f03c0u) {
         LOGI("[hook] %s: '%s' stub <=12B, skipped safely", label, methodName);
@@ -422,19 +400,70 @@ static bool safeHook(Il2CppClass* klass, const char* methodName, int args,
     return true;
 }
 
+static size_t safeFieldOffset(Il2CppClass* klass, const char* fieldName) {
+    if (!klass || !fieldName || !il2cpp.class_get_field || !il2cpp.field_get_offset) return 0;
+    size_t off = 0;
+    GUARDED_RUN(fieldName, {
+        if (auto* f = il2cpp.class_get_field(klass, fieldName)) {
+            off = il2cpp.field_get_offset(f);
+        }
+    });
+    return off;
+}
+
+static bool isSafeModeFilePresent() {
+    return access("/sdcard/modmenu_safe.txt", F_OK) == 0 ||
+           access("/data/local/tmp/modmenu_safe.txt", F_OK) == 0;
+}
+
+static void* waitForIl2Cpp(int timeoutSeconds = 90) {
+    const int attempts = timeoutSeconds * 2;
+    for (int i = 0; i < attempts; i++) {
+        uintptr_t base = 0, end = 0;
+        if (KittyMemory::getLibraryRange("libil2cpp.so", base, end)) {
+            void* handle = dlopen("libil2cpp.so", RTLD_NOLOAD | RTLD_NOW);
+            if (handle) {
+                g_libBase.store(base, std::memory_order_relaxed);
+                g_libEnd.store(end, std::memory_order_relaxed);
+                LOGI("[init] libil2cpp.so mapped 0x%" PRIxPTR "-0x%" PRIxPTR, base, end);
+                return handle;
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    }
+    LOGE("[init] libil2cpp.so timeout after %ds", timeoutSeconds);
+    return nullptr;
+}
+
+static Il2CppDomain* waitForDomain(int timeoutSeconds = 30) {
+    if (!il2cpp.domain_get) return nullptr;
+    for (int i = 0; i < timeoutSeconds * 2; i++) {
+        Il2CppDomain* d = nullptr;
+        GUARDED_RUN("domain_get", { d = il2cpp.domain_get(); });
+        if (d) return d;
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    }
+    return nullptr;
+}
+
+static Il2CppClass* findClassSafe(Il2CppDomain* domain, const char* fullName) {
+    if (!domain || !fullName) return nullptr;
+    Il2CppClass* k = nullptr;
+    GUARDED_RUN(fullName, {
+        k = il2cpp.findClass(fullName);
+    });
+    return k;
+}
+
 static void installAllHooks(Il2CppDomain* domain, uintptr_t libBase, uintptr_t libEnd) {
-    // Force Device Spoof ON
     F.deviceSpoof.store(true, std::memory_order_relaxed);
 
-    // 1. Device Spoof
     if (auto* k = findClassSafe(domain, "UnityEngine.SystemInfo")) {
         safeHook(k, "get_deviceUniqueIdentifier", 0, (void*)hook_GetDeviceUniqueId, (void**)&orig_GetDeviceUniqueId, libBase, libEnd, "SystemInfo.DeviceId");
     }
     if (auto* k = findClassSafe(domain, "dev.Scripts.ECS.Morpeh.Features.SettingsFeature.Systems.SettingsServiceSystem")) {
         safeHook(k, "GetDeviceId", 0, (void*)hook_SettingsGetDeviceId, (void**)&orig_SettingsGetDevId, libBase, libEnd, "Settings.GetDeviceId");
     }
-
-    // 2. Weapons
     if (auto* k = findClassSafe(domain, "dev.Scripts.ECS.Morpeh.Features.WeaponFeature.Systems.WeaponProduceAttackRangedSystem")) {
         safeHook(k, "RayCastAttackRanged", 7, (void*)hook_RayCast7, (void**)&orig_RayCast7, libBase, libEnd, "RayCastAttackRanged.7");
         safeHook(k, "RayCastAttackRanged", 8, (void*)hook_RayCast8, (void**)&orig_RayCast8, libBase, libEnd, "RayCastAttackRanged.8");
@@ -443,8 +472,6 @@ static void installAllHooks(Il2CppDomain* domain, uintptr_t libBase, uintptr_t l
         safeHook(k, "GetPenetrationParameters", -1, (void*)hook_WallPenParams, (void**)&orig_WallPenParams, libBase, libEnd, "WallPen.GetPenParams");
         safeHook(k, "TryGetPenetrationDistance", -1, (void*)hook_WallPenDist, (void**)&orig_WallPenDist, libBase, libEnd, "WallPen.TryGetPenDist");
     }
-
-    // 3. Camera
     if (auto* k = findClassSafe(domain, "UnityEngine.Camera")) {
         safeHook(k, "set_fieldOfView", 1, (void*)hook_CameraSetFov, (void**)&orig_CameraSetFov, libBase, libEnd, "Camera.set_fieldOfView");
         safeHook(k, "get_fieldOfView", 0, (void*)hook_CameraGetFov, (void**)&orig_CameraGetFov, libBase, libEnd, "Camera.get_fieldOfView");
@@ -464,8 +491,6 @@ static void installAllHooks(Il2CppDomain* domain, uintptr_t libBase, uintptr_t l
     if (auto* k = findClassSafe(domain, "dev.Scripts.ECS.Morpeh.Features.SoundFmodFeature.Services.SoundFmodPriorityService")) {
         safeHook(k, "SwitchListener", 1, (void*)hook_SwitchListener, (void**)&orig_SwitchListener, libBase, libEnd, "SoundFmod.SwitchListener");
     }
-
-    // 4. SkyWalk / GodMode
     if (auto* k = findClassSafe(domain, "Lightbug.CharacterControllerPro.Core.CharacterActor")) {
         safeHook(k, "Update", 0, (void*)hook_CharActorUpdate, (void**)&orig_CharActorUpdate, libBase, libEnd, "SkyWalk.Update");
         safeHook(k, "PostSimulationUpdate", 1, (void*)hook_CharActorPostSim, (void**)&orig_CharActorPostSim, libBase, libEnd, "SkyWalk.PostSim");
@@ -494,8 +519,6 @@ static void installAllHooks(Il2CppDomain* domain, uintptr_t libBase, uintptr_t l
     if (auto* k = findClassSafe(domain, "dev.Scripts.ECS.Morpeh.Features.PedViewFeature.StateMachine.PedState")) {
         safeHook(k, "CanEnterState", 1, (void*)hook_PedStateCanEnter, (void**)&orig_PedStateCanEnter, libBase, libEnd, "SkyWalk.PedState");
     }
-
-    // 5. Health / HUD
     if (auto* k = findClassSafe(domain, "dev.Scripts.ECS.Morpeh.Features.ElementsFeature.Systems.ElementHealthSyncSystem")) {
         safeHook(k, "OnUpdate", -1, (void*)hook_ElemHealthSync, (void**)&orig_ElemHealthSync, libBase, libEnd, "ElementHealthSync.OnUpdate");
     } else if (auto* k2 = findClassSafe(domain, "ElementHealthSyncSystem")) {
@@ -511,15 +534,12 @@ static void installAllHooks(Il2CppDomain* domain, uintptr_t libBase, uintptr_t l
     if (auto* k = findClassSafe(domain, "PedViewKnockoutService")) {
         safeHook(k, "ApplyLocalFallDamage", 1, (void*)hook_ApplyLocalFall, (void**)&orig_ApplyLocalFall, libBase, libEnd, "FallDamage.Apply");
     }
-
-    // 6. Speed
     if (auto* k = findClassSafe(domain, "Lightbug.CharacterControllerPro.Core.PhysicsActor")) {
-        safeHook(k, "Update", 0, (void*)hook_PhysicsActorUpdate, (void**)&orig_PhysicsActorUpdate, libBase, libEnd, "PhysicsActor.Update");
-        safeHook(k, "get_Velocity", 0, (void*)hook_GetVelocity, (void**)&orig_GetVelocity, libBase, libEnd, "PhysicsActor.get_Velocity");
-        safeHook(k, "FixedUpdate", 0, (void*)hook_PhysicsFixed, (void**)&orig_PhysicsFixed, libBase, libEnd, "PhysicsActor.FixedUpdate");
+        safeHook(k, "Update", 0, (void*)hook_CharActorUpdate, (void**)&orig_CharActorUpdate, libBase, libEnd, "PhysicsActor.Update");
+        safeHook(k, "FixedUpdate", 0, (void*)hook_CharActorLateUpdate, (void**)&orig_CharActorLateUpdate, libBase, libEnd, "PhysicsActor.FixedUpdate");
     }
-
-    // 7. Integrity & Telemetry (Safe Hooks Only, OnUpdate)
+    
+    // Safety hooks for Integrity and Telemetry (Call original)
     if (auto* k = findClassSafe(domain, "CheckIntegrityServerProofSystem")) {
         safeHook(k, "OnUpdate", 1, (void*)hook_IntegrityOnUpdate, (void**)&orig_IntegrityOnUpdate, libBase, libEnd, "Integrity.OnUpdate");
     }
@@ -537,7 +557,10 @@ static bool installHooksSafely() {
 
     std::this_thread::sleep_for(std::chrono::milliseconds(100)); 
 
-    if (!il2cpp.init(handle)) return false;
+    if (!il2cpp.init(handle)) {
+        LOGE("[init] il2cpp.init FAILED");
+        return false;
+    }
 
     Il2CppDomain* domain = waitForDomain();
     if (!domain) return false;
@@ -560,12 +583,15 @@ static bool installHooksSafely() {
 }
 
 static void hackThread() {
+    LOGI("[init] background thread started (pid=%d)", getpid());
     installHooksSafely();
-    while(true) { std::this_thread::sleep_for(std::chrono::seconds(5)); }
+    while (true) {
+        std::this_thread::sleep_for(std::chrono::seconds(5));
+    }
 }
 
 // ============================================================
-// JNI BRIDGE (Keep as is)
+// JNI BRIDGE
 // ============================================================
 #define JNI_FN(name) Java_com_bonika_modmenu_NativeBridge_##name
 extern "C" {
