@@ -1,5 +1,5 @@
 // ============================================================
-// native-lib.cpp - BOHA XVIP / Ultimate Bypass (Fixed Build & Crashes)
+// native-lib.cpp - Ultimate Bypass (Stable & Fixed Signatures)
 // ============================================================
 #include <jni.h>
 #include <thread>
@@ -84,10 +84,6 @@ static void ensureFaultShield() {
 // STRUCTS & GLOBALS
 // ============================================================
 struct Quat { float x = 0.f, y = 0.f, z = 0.f, w = 1.f; };
-struct PositionLayout {
-    uint8_t pad[0x10];
-    float x, y, z;
-};
 
 static std::atomic<uintptr_t> g_libBase{0};
 static std::atomic<uintptr_t> g_libEnd{0};
@@ -111,7 +107,7 @@ static Il2CppString* makeSpoofIl2CppString() {
 }
 
 // ============================================================
-// HOOK FUNCTIONS
+// HOOK FUNCTIONS (FIXED SIGNATURES)
 // ============================================================
 using StaticStrGetter_t = Il2CppString* (*)(const MethodInfo*);
 using SettingsGetDev_t  = Il2CppString* (*)(void*, const MethodInfo*);
@@ -120,12 +116,16 @@ static StaticStrGetter_t orig_GetDeviceUniqueId = nullptr;
 static SettingsGetDev_t  orig_SettingsGetDevId  = nullptr;
 
 static Il2CppString* hook_GetDeviceUniqueId(const MethodInfo* method) {
-    if (auto* s = makeSpoofIl2CppString()) return s;
+    if (F.deviceSpoof.load(std::memory_order_relaxed)) {
+        if (auto* s = makeSpoofIl2CppString()) return s;
+    }
     return orig_GetDeviceUniqueId ? orig_GetDeviceUniqueId(method) : nullptr;
 }
 
 static Il2CppString* hook_SettingsGetDeviceId(void* self, const MethodInfo* method) {
-    if (auto* s = makeSpoofIl2CppString()) return s;
+    if (F.deviceSpoof.load(std::memory_order_relaxed)) {
+        if (auto* s = makeSpoofIl2CppString()) return s;
+    }
     return orig_SettingsGetDevId ? orig_SettingsGetDevId(self, method) : nullptr;
 }
 
@@ -143,8 +143,8 @@ static ProcessHits6_t   orig_ProcessHits6   = nullptr;
 static WallPenDist_t    orig_WallPenDist    = nullptr;
 static WallPenParams_t  orig_WallPenParams  = nullptr;
 
-static void hook_WeaponOnUpdate(void* self, const MethodInfo* m) {
-    if (orig_WeaponOnUpdate) orig_WeaponOnUpdate(self, m);
+static void hook_WeaponOnUpdate(void* self, float dt, const MethodInfo* m) {
+    if (orig_WeaponOnUpdate) orig_WeaponOnUpdate(self, dt, m);
 }
 static void* hook_RayCast7(void* self, Vec3 origin, Vec3 dir, float dist, int32_t a, int32_t b, void* c, const MethodInfo* m) {
     if (F.bulletWallhack.load(std::memory_order_relaxed) && dist > 0.f && dist < 500.f) dist = 500.f;
@@ -175,13 +175,14 @@ using CameraGetFov_t   = float (*)(void*, const MethodInfo*);
 using UnivCamRot_t     = void (*)(void*, float, float, const MethodInfo*);
 using SwitchListener_t = void (*)(void*, void*, const MethodInfo*);
 using VoidUpdate_t     = void (*)(void*, const MethodInfo*);
+using SystemUpdate_t   = void (*)(void*, float, const MethodInfo*);
 
 static CameraSetFov_t   orig_CameraSetFov      = nullptr;
 static CameraGetFov_t   orig_CameraGetFov      = nullptr;
 static UnivCamRot_t     orig_UnivCamRot        = nullptr;
-static VoidUpdate_t     orig_CamFollowPed      = nullptr;
-static VoidUpdate_t     orig_CamFollowVeh      = nullptr;
-static VoidUpdate_t     orig_CamPlacement      = nullptr;
+static SystemUpdate_t   orig_CamFollowPed      = nullptr;
+static SystemUpdate_t   orig_CamFollowVeh      = nullptr;
+static SystemUpdate_t   orig_CamPlacement      = nullptr;
 static SwitchListener_t orig_SwitchListener    = nullptr;
 
 static void hook_CameraSetFov(void* self, float fov, const MethodInfo* m) {
@@ -195,17 +196,17 @@ static float hook_CameraGetFov(void* self, const MethodInfo* m) {
 static void hook_UnivCamRot(void* self, float x, float y, const MethodInfo* m) {
     if (orig_UnivCamRot) orig_UnivCamRot(self, x, y, m);
 }
-static void hook_CamFollowPed(void* self, const MethodInfo* m) {
+static void hook_CamFollowPed(void* self, float dt, const MethodInfo* m) {
     if (F.freeCam.load(std::memory_order_relaxed)) return;
-    if (orig_CamFollowPed) orig_CamFollowPed(self, m);
+    if (orig_CamFollowPed) orig_CamFollowPed(self, dt, m);
 }
-static void hook_CamFollowVeh(void* self, const MethodInfo* m) {
+static void hook_CamFollowVeh(void* self, float dt, const MethodInfo* m) {
     if (F.freeCam.load(std::memory_order_relaxed)) return;
-    if (orig_CamFollowVeh) orig_CamFollowVeh(self, m);
+    if (orig_CamFollowVeh) orig_CamFollowVeh(self, dt, m);
 }
-static void hook_CamPlacement(void* self, const MethodInfo* m) {
+static void hook_CamPlacement(void* self, float dt, const MethodInfo* m) {
     if (F.freeCam.load(std::memory_order_relaxed)) return;
-    if (orig_CamPlacement) orig_CamPlacement(self, m);
+    if (orig_CamPlacement) orig_CamPlacement(self, dt, m);
 }
 static void hook_SwitchListener(void* self, void* target, const MethodInfo* m) {
     if (orig_SwitchListener) orig_SwitchListener(self, target, m);
@@ -283,18 +284,18 @@ using SliderSetVal_t   = void (*)(void*, float, const MethodInfo*);
 using ApplyFallDmg_t   = void (*)(void*, float, const MethodInfo*);
 using TakeDamage_t     = void (*)(void*, float, const MethodInfo*);
 
-static VoidUpdate_t   orig_ElemHealthSync  = nullptr;
-static VoidUpdate_t   orig_HudHealthView   = nullptr;
+static SystemUpdate_t orig_ElemHealthSync  = nullptr;
+static SystemUpdate_t orig_HudHealthView   = nullptr;
 static SliderSetVal_t orig_SliderSetVal    = nullptr;
 static SliderSetVal_t orig_SliderSetSilent = nullptr;
 static ApplyFallDmg_t orig_ApplyLocalFall  = nullptr;
 static TakeDamage_t   orig_TakeDamage      = nullptr;
 
-static void hook_ElemHealthSync(void* self, const MethodInfo* m) {
-    if (orig_ElemHealthSync) orig_ElemHealthSync(self, m);
+static void hook_ElemHealthSync(void* self, float dt, const MethodInfo* m) {
+    if (orig_ElemHealthSync) orig_ElemHealthSync(self, dt, m);
 }
-static void hook_HudHealthView(void* self, const MethodInfo* m) {
-    if (orig_HudHealthView) orig_HudHealthView(self, m);
+static void hook_HudHealthView(void* self, float dt, const MethodInfo* m) {
+    if (orig_HudHealthView) orig_HudHealthView(self, dt, m);
 }
 static void hook_SliderSetVal(void* self, float v, const MethodInfo* m) {
     if (orig_SliderSetVal) orig_SliderSetVal(self, v, m);
@@ -315,15 +316,13 @@ static void hook_TakeDamage(void* self, float amount, const MethodInfo* m) {
     if (orig_TakeDamage) orig_TakeDamage(self, amount, m);
 }
 
-using IntegrityOnUpdate_t = void (*)(void*, float, const MethodInfo*);
-static IntegrityOnUpdate_t orig_IntegrityOnUpdate = nullptr;
+static SystemUpdate_t orig_IntegrityOnUpdate = nullptr;
 static void hook_IntegrityOnUpdate(void* self, float dt, const MethodInfo* m) {
     if (orig_IntegrityOnUpdate) orig_IntegrityOnUpdate(self, dt, m);
 }
 
-using TelemetryUpdate_t = void (*)(void*, float, const MethodInfo*);
-static TelemetryUpdate_t orig_TelemetryInstallUpdate = nullptr;
-static TelemetryUpdate_t orig_TelemetryLaunchUpdate = nullptr;
+static SystemUpdate_t orig_TelemetryInstallUpdate = nullptr;
+static SystemUpdate_t orig_TelemetryLaunchUpdate = nullptr;
 
 static void hook_TelemetryInstallUpdate(void* self, float dt, const MethodInfo* m) {
     if (orig_TelemetryInstallUpdate) orig_TelemetryInstallUpdate(self, dt, m);
@@ -333,7 +332,7 @@ static void hook_TelemetryLaunchUpdate(void* self, float dt, const MethodInfo* m
 }
 
 // ============================================================
-// HELPER FUNCTIONS (CRITICAL FOR BUILD)
+// HELPER FUNCTIONS
 // ============================================================
 static bool safeHook(Il2CppClass* klass, const char* methodName, int args,
                      void* replaceFn, void** outOrig,
@@ -456,7 +455,8 @@ static Il2CppClass* findClassSafe(Il2CppDomain* domain, const char* fullName) {
 }
 
 static void installAllHooks(Il2CppDomain* domain, uintptr_t libBase, uintptr_t libEnd) {
-    F.deviceSpoof.store(true, std::memory_order_relaxed);
+    // Device spoof is now optional (toggle in menu)
+    // F.deviceSpoof.store(true, std::memory_order_relaxed); 
 
     if (auto* k = findClassSafe(domain, "UnityEngine.SystemInfo")) {
         safeHook(k, "get_deviceUniqueIdentifier", 0, (void*)hook_GetDeviceUniqueId, (void**)&orig_GetDeviceUniqueId, libBase, libEnd, "SystemInfo.DeviceId");
@@ -467,7 +467,7 @@ static void installAllHooks(Il2CppDomain* domain, uintptr_t libBase, uintptr_t l
     if (auto* k = findClassSafe(domain, "dev.Scripts.ECS.Morpeh.Features.WeaponFeature.Systems.WeaponProduceAttackRangedSystem")) {
         safeHook(k, "RayCastAttackRanged", 7, (void*)hook_RayCast7, (void**)&orig_RayCast7, libBase, libEnd, "RayCastAttackRanged.7");
         safeHook(k, "RayCastAttackRanged", 8, (void*)hook_RayCast8, (void**)&orig_RayCast8, libBase, libEnd, "RayCastAttackRanged.8");
-        safeHook(k, "OnUpdate", -1, (void*)hook_WeaponOnUpdate, (void**)&orig_WeaponOnUpdate, libBase, libEnd, "WeaponSystem.OnUpdate");
+        safeHook(k, "OnUpdate", 1, (void*)hook_WeaponOnUpdate, (void**)&orig_WeaponOnUpdate, libBase, libEnd, "WeaponSystem.OnUpdate");
         safeHook(k, "ProcessHits", 6, (void*)hook_ProcessHits6, (void**)&orig_ProcessHits6, libBase, libEnd, "Weapon.ProcessHits");
         safeHook(k, "GetPenetrationParameters", -1, (void*)hook_WallPenParams, (void**)&orig_WallPenParams, libBase, libEnd, "WallPen.GetPenParams");
         safeHook(k, "TryGetPenetrationDistance", -1, (void*)hook_WallPenDist, (void**)&orig_WallPenDist, libBase, libEnd, "WallPen.TryGetPenDist");
@@ -480,13 +480,13 @@ static void installAllHooks(Il2CppDomain* domain, uintptr_t libBase, uintptr_t l
         safeHook(k, "ApplyInputWithVerticalRotationLimit", 2, (void*)hook_UnivCamRot, (void**)&orig_UnivCamRot, libBase, libEnd, "UniversalCameraSystem");
     }
     if (auto* k = findClassSafe(domain, "dev.Scripts.ECS.Morpeh.Features.MainCameraFeature.Systems.CameraFollowingPedSystem")) {
-        safeHook(k, "OnUpdate", -1, (void*)hook_CamFollowPed, (void**)&orig_CamFollowPed, libBase, libEnd, "FreeCam.Ped");
+        safeHook(k, "OnUpdate", 1, (void*)hook_CamFollowPed, (void**)&orig_CamFollowPed, libBase, libEnd, "FreeCam.Ped");
     }
     if (auto* k = findClassSafe(domain, "dev.Scripts.ECS.Morpeh.Features.MainCameraFeature.Systems.CameraFollowingVehicleSystem")) {
-        safeHook(k, "OnUpdate", -1, (void*)hook_CamFollowVeh, (void**)&orig_CamFollowVeh, libBase, libEnd, "FreeCam.Veh");
+        safeHook(k, "OnUpdate", 1, (void*)hook_CamFollowVeh, (void**)&orig_CamFollowVeh, libBase, libEnd, "FreeCam.Veh");
     }
     if (auto* k = findClassSafe(domain, "dev.Scripts.ECS.Morpeh.Features.MainCameraFeature.Systems.CameraPlacementSystem")) {
-        safeHook(k, "OnUpdate", -1, (void*)hook_CamPlacement, (void**)&orig_CamPlacement, libBase, libEnd, "FreeCam.Placement");
+        safeHook(k, "OnUpdate", 1, (void*)hook_CamPlacement, (void**)&orig_CamPlacement, libBase, libEnd, "FreeCam.Placement");
     }
     if (auto* k = findClassSafe(domain, "dev.Scripts.ECS.Morpeh.Features.SoundFmodFeature.Services.SoundFmodPriorityService")) {
         safeHook(k, "SwitchListener", 1, (void*)hook_SwitchListener, (void**)&orig_SwitchListener, libBase, libEnd, "SoundFmod.SwitchListener");
@@ -520,12 +520,12 @@ static void installAllHooks(Il2CppDomain* domain, uintptr_t libBase, uintptr_t l
         safeHook(k, "CanEnterState", 1, (void*)hook_PedStateCanEnter, (void**)&orig_PedStateCanEnter, libBase, libEnd, "SkyWalk.PedState");
     }
     if (auto* k = findClassSafe(domain, "dev.Scripts.ECS.Morpeh.Features.ElementsFeature.Systems.ElementHealthSyncSystem")) {
-        safeHook(k, "OnUpdate", -1, (void*)hook_ElemHealthSync, (void**)&orig_ElemHealthSync, libBase, libEnd, "ElementHealthSync.OnUpdate");
+        safeHook(k, "OnUpdate", 1, (void*)hook_ElemHealthSync, (void**)&orig_ElemHealthSync, libBase, libEnd, "ElementHealthSync.OnUpdate");
     } else if (auto* k2 = findClassSafe(domain, "ElementHealthSyncSystem")) {
-        safeHook(k2, "OnUpdate", -1, (void*)hook_ElemHealthSync, (void**)&orig_ElemHealthSync, libBase, libEnd, "ElementHealthSync.OnUpdate");
+        safeHook(k2, "OnUpdate", 1, (void*)hook_ElemHealthSync, (void**)&orig_ElemHealthSync, libBase, libEnd, "ElementHealthSync.OnUpdate");
     }
     if (auto* k = findClassSafe(domain, "UpdateHudHealthViewSystem")) {
-        safeHook(k, "OnUpdate", -1, (void*)hook_HudHealthView, (void**)&orig_HudHealthView, libBase, libEnd, "HudHealthView.OnUpdate");
+        safeHook(k, "OnUpdate", 1, (void*)hook_HudHealthView, (void**)&orig_HudHealthView, libBase, libEnd, "HudHealthView.OnUpdate");
     }
     if (auto* k = findClassSafe(domain, "UnityEngine.UI.Slider")) {
         safeHook(k, "set_value", 1, (void*)hook_SliderSetVal, (void**)&orig_SliderSetVal, libBase, libEnd, "Slider.set_value");
@@ -539,7 +539,7 @@ static void installAllHooks(Il2CppDomain* domain, uintptr_t libBase, uintptr_t l
         safeHook(k, "FixedUpdate", 0, (void*)hook_CharActorLateUpdate, (void**)&orig_CharActorLateUpdate, libBase, libEnd, "PhysicsActor.FixedUpdate");
     }
     
-    // Safety hooks for Integrity and Telemetry (Call original)
+    // Safety hooks
     if (auto* k = findClassSafe(domain, "CheckIntegrityServerProofSystem")) {
         safeHook(k, "OnUpdate", 1, (void*)hook_IntegrityOnUpdate, (void**)&orig_IntegrityOnUpdate, libBase, libEnd, "Integrity.OnUpdate");
     }
